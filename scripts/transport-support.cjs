@@ -27,8 +27,8 @@ function createTransportSupport({ Logger }) {
       const name = type, wsHost = g.customWsHost || (tls ? g.tlsOpt.wsHost : host);
       const alpn = [transport === 'grpc' || (transport==='xhttp'&&tls) ? 'h2' : 'http/1.1'];
       const password = protocol === 'shadowsocks' ? (g.state.shadowsocksPassword || g.state.uuid) : g.state.uuid;
-      const ob = {type:protocol,tag:name,server:host,server_port:g.port,connect_timeout:'8s',tcp_fast_open:true};
-      const clash = {name,type:protocol === 'shadowsocks'?'ss':protocol,server:host,port:g.port,tfo:true,udp:true};
+      const ob = {type:protocol,tag:name,server:host,server_port:g.port,connect_timeout:'8s'};
+      const clash = {name,type:protocol === 'shadowsocks'?'ss':protocol,server:host,port:g.port,udp:true};
       if (['vless','vmess'].includes(protocol)) { ob.uuid=g.state.uuid;clash.uuid=g.state.uuid; }
       else { ob.password=password;clash.password=password; }
       if (protocol === 'vmess') { ob.security='auto';ob.alter_id=0;clash.cipher='auto';clash.alterId=0; }
@@ -49,7 +49,7 @@ function createTransportSupport({ Logger }) {
       } else if (protocol === 'shadowsocks') {
         const opts='mode=websocket;host='+wsHost+';path='+g.wsPath+';mux=0';
         uri='ss://'+Buffer.from('aes-256-gcm:'+password).toString('base64url')+'@'+address+':'+g.port+'?plugin='+encodeURIComponent('v2ray-plugin;'+opts)+'#'+encodeURIComponent(name);
-        delete ob.transport;delete ob.tls;delete ob.tcp_fast_open;ob.method='aes-256-gcm';ob.plugin='v2ray-plugin';ob.plugin_opts=opts;
+        delete ob.transport;delete ob.tls;ob.method='aes-256-gcm';ob.plugin='v2ray-plugin';ob.plugin_opts=opts;
         delete clash.network;delete clash['ws-opts'];delete clash.tls;clash.cipher='aes-256-gcm';clash.plugin='v2ray-plugin';
         clash['plugin-opts']={mode:'websocket',tls:false,host:wsHost,path:g.wsPath,mux:false};
       } else {
