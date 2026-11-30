@@ -95,7 +95,7 @@
     v2rayn: { name: 'V2rayN', description: 'V2rayN یک کلاینت V2Ray برای ویندوز با پشتیبانی از رابط کاربری است.', download: 'https://github.com/2dust/v2rayN/releases/latest' },
     flclash: { name: 'FlClash', description: 'Flclash یک کلاینت GUI چندسکویی برای clash core است.', download: 'https://github.com/chen08209/FlClash/releases/latest' },
     v2rayng: { name: 'V2rayNG', description: 'V2rayNG یک کلاینت V2Ray برای دستگاه‌های اندرویدی است.', download: 'https://github.com/2dust/v2rayNG/releases/latest', scheme: 'v2rayng' },
-    streisand: { name: 'Streisand', description: 'پشتیبانی از افزودن اشتراک در این برنامه به‌زودی فعال می‌شود.', download: 'https://apps.apple.com/app/streisand/id6450534064', scheme: 'streisand', comingSoon: true },
+    streisand: { name: 'Streisand', description: 'کلاینت سریع و سبک iOS با پشتیبانی مستقیم از VLESS، VMess و Trojan روی کلودفلر.', download: 'https://apps.apple.com/app/streisand/id6450534064', scheme: 'streisand' },
     singbox: { name: 'SingBox', description: 'Sing-box یک کلاینت برای مسیریابی امن ترافیک فراهم می‌کند.', download: 'https://github.com/SagerNet/sing-box/releases/latest', downloads: { ios: 'https://apps.apple.com/us/app/sing-box-mt/id6785326793', linux: 'https://github.com/SagerNet/sing-box/releases/latest' }, scheme: 'sing-box' },
     shadowrocket: { name: 'Shadowrocket', description: 'Shadowrocket یک ابزار پروکسی قانون‌محور برای iOS است.', download: 'https://apps.apple.com/app/shadowrocket/id932747118' }
   };
@@ -259,11 +259,23 @@
       $('appPlatforms').append(details);
     }
   }
-  function renderNodes() {
+  let activeProtoFilter = 'all', subVisibleLimit = 40;
+  function getFilteredSubNodes() {
     const query = $('configSearch').value.trim().toLowerCase();
-    const nodes = data.nodes.filter(n => (n.name + ' ' + n.type).toLowerCase().includes(query));
+    return data.nodes.filter(n => {
+      const hay = (n.name + ' ' + n.type + ' ' + (n.uri || '')).toLowerCase();
+      if (activeProtoFilter !== 'all' && !String(n.type || '').toLowerCase().includes(activeProtoFilter)) return false;
+      if (query && !hay.includes(query)) return false;
+      return true;
+    });
+  }
+  function renderNodes(keepLimit = false) {
+    if (!keepLimit) subVisibleLimit = 40;
+    const nodes = getFilteredSubNodes();
+    $('copyAllCount').textContent = nodes.length + ' مورد';
     $('configList').replaceChildren();
-    for (const node of nodes) {
+    const visible = nodes.slice(0, subVisibleLimit);
+    for (const node of visible) {
       const row = el('article', 'config-node');
       const type = String(node.type || '').split('-')[0];
       const icon = el('span', 'square-icon'); icon.setAttribute('aria-hidden', 'true');
@@ -281,12 +293,47 @@
       if (node.wgConf) {
         const wgCopy = el('button', 'soft-button wg-copy', 'کپی فایل WireGuard'); wgCopy.type = 'button'; wgCopy.addEventListener('click', () => copy(node.wgConf)); content.append(wgCopy);
       }
-      const exports=el('div','outbound-actions');for(const [key,caption] of [['xrayJson','Xray ↗'],['singboxJson','sing-box ↗']])if(node[key]){const b=el('button','soft-button',caption);b.type='button';b.addEventListener('click',()=>copy(node[key]));exports.append(b);}content.append(exports);
+      const exports=el('div','outbound-actions');for(const [key,caption] of [['xrayJson','Xray ↗'],['xrayFragmentJson','Fragment ↗'],['singboxJson','sing-box ↗']])if(node[key]){const b=el('button','soft-button',caption);b.type='button';b.addEventListener('click',()=>copy(node[key]));exports.append(b);}content.append(exports);
       $('configList').append(row);
     }
-    if (!nodes.length) $('configList').append(el('p', 'empty', query ? 'کانفیگی با این مشخصات پیدا نشد.' : 'هنوز کانفیگی در دسترس نیست.'));
+    if (nodes.length > visible.length) {
+      const more = el('button', 'soft-button sub-more-btn', 'نمایش بیشتر (' + fa.format(nodes.length - visible.length) + ' کانفیگ دیگر)');
+      more.type = 'button';
+      more.addEventListener('click', () => { subVisibleLimit += 60; renderNodes(true); });
+      $('configList').append(more);
+    }
+    if (!nodes.length) $('configList').append(el('p', 'empty', 'کانفیگی با این مشخصات پیدا نشد.'));
   }
-  $('configSearch').addEventListener('input', renderNodes);
+  $('copyAll').addEventListener('click', e => { e.stopImmediatePropagation(); copy(getFilteredSubNodes().map(n => n.uri).filter(Boolean).join('\n')); }, true);
+  $('configSearch').addEventListener('input', () => renderNodes(false));
+  $('subProtoPills')?.addEventListener('click', e => {
+    const btn = e.target.closest('[data-proto]');
+    if (!btn) return;
+    activeProtoFilter = btn.dataset.proto;
+    $('subProtoPills').querySelectorAll('.pill-btn').forEach(b => b.classList.toggle('active', b === btn));
+    renderNodes(false);
+  });
+  $('subPingBtn')?.addEventListener('click', async () => {
+    const btn = $('subPingBtn'), out = $('subPingResult');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true; out.textContent = 'Testing…';
+    const samples = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      try {
+        const r = await fetch('/healthz?_=' + Date.now() + '-' + i, { cache: 'no-store' });
+        if (r.ok) samples.push(Math.round(performance.now() - t0));
+      } catch (_) {}
+    }
+    btn.disabled = false;
+    if (!samples.length) { out.textContent = 'Timeout'; return; }
+    const avg = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+    let jit = 0;
+    for (let i = 1; i < samples.length; i++) jit += Math.abs(samples[i] - samples[i - 1]);
+    jit = samples.length > 1 ? Math.round(jit / (samples.length - 1)) : 0;
+    const q = avg < 180 && jit < 35 ? 'عالی' : avg < 320 && jit < 75 ? 'خوب' : 'نوسانی';
+    out.textContent = avg + 'ms · Jitter ' + jit + 'ms (' + q + ')';
+  });
 
   function usageBuckets(history, updatedAt, period) {
     const now = new Date(updatedAt).getTime(), timeZone = 'Asia/Tehran';

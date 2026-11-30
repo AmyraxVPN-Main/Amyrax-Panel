@@ -42,6 +42,7 @@
       <p id="connectionStatus" class="connection-status" role="status" hidden></p>
       <button class="primary-button" id="copySubscription"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg>کپی لینک اشتراک<span>↗</span></button>
       <div class="link-preview"><span id="subscriptionHost" dir="ltr"></span><span>تشخیص خودکار اپ</span></div>
+      <div class="sub-ping-bar"><button type="button" class="soft-button" id="subPingBtn">⚡ تست پینگ و جیتر اینترنت شما</button><span id="subPingResult" class="sub-ping-result" dir="ltr">آمادهٔ بررسی</span></div>
     </section>
 
     <section class="glass chart-card" aria-labelledby="chartTitle">
@@ -63,13 +64,14 @@
         <summary>اگر اپ به‌صورت خودکار تشخیص داده نشد</summary>
         <p>بعضی اپ‌ها نام خود را هنگام دریافت اشتراک نمی‌فرستند. قالب مناسب را انتخاب و لینک سازگار را کپی کنید.</p>
         <label for="manualFormat">قالب خروجی</label>
-        <div class="manual-format"><select data-panel-select id="manualFormat"><option value="clash">FlClash / Clash / Mihomo</option><option value="v2rayng">V2rayNG</option><option value="streisand" disabled>Streisand — Coming soon</option><option value="base64">V2rayN / Shadowrocket</option><option value="singbox">Sing-box JSON</option><option value="raw">لینک‌های مستقیم</option></select><button type="button" id="copyManual" class="soft-button">کپی</button></div>
+        <div class="manual-format"><select data-panel-select id="manualFormat"><option value="clash">FlClash / Clash / Mihomo</option><option value="v2rayng">V2rayNG</option><option value="streisand">Streisand (iOS)</option><option value="base64">V2rayN / Shadowrocket</option><option value="singbox">Sing-box JSON</option><option value="fragment">Xray TLS Fragment JSON</option><option value="raw">لینک‌های مستقیم</option></select><button type="button" id="copyManual" class="soft-button">کپی</button></div>
       </details>
     </section>
 
     <section id="configsPanel" role="tabpanel" aria-labelledby="configsTab" hidden>
       <div class="section-lead"><h2>کانفیگ‌ها، در دسترس شما</h2><p>همه را یکجا بردارید یا فقط اتصال دلخواهتان را کپی کنید.</p></div>
-      <label class="search-field"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><input type="search" id="configSearch" aria-label="جست‌وجوی کانفیگ" placeholder="جست‌وجوی نام یا پروتکل…" autocomplete="off"></label>
+      <label class="search-field"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><input type="search" id="configSearch" aria-label="جست‌وجوی کانفیگ" placeholder="جست‌وجوی نام، IP، پورت یا پروتکل…" autocomplete="off"></label>
+      <div class="proto-filter-pills" id="subProtoPills" role="group" aria-label="فیلتر پروتکل"><button type="button" class="pill-btn active" data-proto="all">همه</button><button type="button" class="pill-btn" data-proto="vless">VLESS</button><button type="button" class="pill-btn" data-proto="vmess">VMess</button><button type="button" class="pill-btn" data-proto="trojan">Trojan</button><button type="button" class="pill-btn" data-proto="ws">WS 0-RTT</button><button type="button" class="pill-btn" data-proto="httpupgrade">HTTPUpgrade</button><button type="button" class="pill-btn" data-proto="xhttp">XHTTP</button></div>
       <div class="glass config-connections">
       <div class="config-actions">
         <div class="action-row"><span class="square-icon teal" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span><div class="action-copy"><h3>لینک اشتراک</h3><p id="shortSubLink" dir="ltr"></p></div><span class="row-actions"><button type="button" class="action-icon-button" data-action="qr-sub" aria-label="کد QR اشتراک" title="نمایش کد QR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/></svg></button><button type="button" class="action-icon-button" data-action="copy-sub" aria-label="کپی لینک اشتراک" title="کپی لینک اشتراک"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span></div>

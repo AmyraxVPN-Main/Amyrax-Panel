@@ -295,27 +295,42 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-function renderNodes(nodes, locationStr) {
-  const container = document.getElementById('nodesContainer');
-  if (!container) return;
-
-  const activeNodes = (nodes || []).filter(n => {
+let amyraxNodesState = { nodes: [], location: '', limit: 48 };
+function getFilteredNodes() {
+  const q = (document.getElementById('nodeSearchInput')?.value || '').trim().toLowerCase();
+  const proto = (document.getElementById('nodeProtoFilter')?.value || 'all').toLowerCase();
+  return (amyraxNodesState.nodes || []).filter(n => {
     if (!n || !n.uri) return false;
     const lowerType = (n.type || '').toLowerCase();
-    return !lowerType.includes('hy2') && !lowerType.includes('hysteria');
+    if (lowerType.includes('hy2') || lowerType.includes('hysteria')) return false;
+    if (proto !== 'all' && !lowerType.includes(proto)) return false;
+    if (q && !(String(n.name || '') + ' ' + lowerType + ' ' + String(n.uri || '')).toLowerCase().includes(q)) return false;
+    return true;
   });
+}
+function renderNodes(nodes, locationStr, keepLimit = false) {
+  const container = document.getElementById('nodesContainer');
+  if (!container) return;
+  if (nodes !== undefined) amyraxNodesState.nodes = nodes || [];
+  if (locationStr !== undefined) amyraxNodesState.location = locationStr || '';
+  if (!keepLimit) amyraxNodesState.limit = 48;
+
+  const activeNodes = getFilteredNodes();
+  const countEl = document.getElementById('nodesFilteredCount');
+  if (countEl) countEl.textContent = activeNodes.length + ' کانفیگ';
 
   if (activeNodes.length === 0) {
     container.innerHTML = `
       <div class="no-nodes-msg">
-        <p>کانفیگی پیدا نشد. وضعیت موتورهای اتصال را بررسی کنید.</p>
+        <p>کانفیگی با این فیلتر پیدا نشد.</p>
       </div>
     `;
     return;
   }
 
+  const visibleNodes = activeNodes.slice(0, amyraxNodesState.limit);
   let html = '';
-  activeNodes.forEach((node, index) => {
+  visibleNodes.forEach((node, index) => {
     const rawUri = node.uri;
     const name = node.name || `AmyraxVPN - Node ${index + 1}`;
     const lowerType = (node.type || '').toLowerCase();
@@ -393,7 +408,7 @@ function renderNodes(nodes, locationStr) {
             <button type="button" class="action-icon-button" data-action="qr-text" data-text="${encodedUri}" data-title="${encodedTitle}" aria-label="کد QR ${escapeHtml(node.name || node.type)}" title="نمایش کد QR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/></svg></button>
             <button type="button" class="action-icon-button" data-action="copy-text" data-text="${encodedUri}" aria-label="کپی ${escapeHtml(node.name || node.type)}" title="کپی لینک"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
           </span>
-          <span class="studio-actions">${node.xrayJson ? `<button type="button" class="studio-button" data-action="copy-text" data-text="${encodeURIComponent(node.xrayJson)}">Xray ↗</button>` : ''}${node.singboxJson ? `<button type="button" class="studio-button" data-action="copy-text" data-text="${encodeURIComponent(node.singboxJson)}">sing-box ↗</button>` : ''}</span>
+          <span class="studio-actions">${node.xrayJson ? `<button type="button" class="studio-button" data-action="copy-text" data-text="${encodeURIComponent(node.xrayJson)}">Xray ↗</button>` : ''}${node.xrayFragmentJson ? `<button type="button" class="studio-button" data-action="copy-text" data-text="${encodeURIComponent(node.xrayFragmentJson)}" title="Xray TLS Fragment">Fragment ↗</button>` : ''}${node.singboxJson ? `<button type="button" class="studio-button" data-action="copy-text" data-text="${encodeURIComponent(node.singboxJson)}">sing-box ↗</button>` : ''}</span>
           ${node.wgConf ? `
             <a href="/amyrax/wg.conf" download="wg0.conf" class="btn-node-dl" title="Download WireGuard Profile">
               <span>.conf</span>
@@ -404,8 +419,58 @@ function renderNodes(nodes, locationStr) {
     `;
   });
 
+  if (activeNodes.length > visibleNodes.length) {
+    html += `<div class="nodes-more-wrap"><button type="button" class="button secondary" id="loadMoreNodesBtn">نمایش بیشتر (${activeNodes.length - visibleNodes.length} کانفیگ دیگر)</button></div>`;
+  }
   container.innerHTML = html;
+  document.getElementById('loadMoreNodesBtn')?.addEventListener('click', () => {
+    amyraxNodesState.limit += 60;
+    renderNodes(undefined, undefined, true);
+  });
 }
+document.getElementById('nodeSearchInput')?.addEventListener('input', () => renderNodes(undefined, undefined, false));
+document.getElementById('nodeProtoFilter')?.addEventListener('change', () => renderNodes(undefined, undefined, false));
+document.getElementById('copyFilteredNodesBtn')?.addEventListener('click', () => {
+  const list = getFilteredNodes().map(n => n.uri).filter(Boolean);
+  if (!list.length) { showToast('کانفیگی برای کپی نیست.'); return; }
+  copyTextToClipboard(list.join('\n'));
+});
+document.getElementById('browserPingBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('browserPingBtn'), badge = document.getElementById('browserPingBadge');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true; if (badge) { badge.hidden = false; badge.textContent = 'Testing…'; }
+  const samples = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    try {
+      const r = await fetch('/healthz?_=' + Date.now() + '-' + i, { cache: 'no-store' });
+      if (r.ok) samples.push(Math.round(performance.now() - t0));
+    } catch (_) {}
+  }
+  btn.disabled = false;
+  if (!samples.length) { if (badge) { badge.className = 'ping-quality-pill warn'; badge.textContent = 'Timeout'; } return; }
+  const avg = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+  let jit = 0;
+  for (let i = 1; i < samples.length; i++) jit += Math.abs(samples[i] - samples[i - 1]);
+  jit = samples.length > 1 ? Math.round(jit / (samples.length - 1)) : 0;
+  const grade = avg < 180 && jit < 35 ? 'Excellent' : avg < 320 && jit < 75 ? 'Good' : 'High Jitter';
+  if (badge) {
+    badge.className = 'ping-quality-pill' + (grade === 'High Jitter' ? ' warn' : '');
+    badge.textContent = `Ping: ${avg}ms · Jitter: ${jit}ms (${grade})`;
+  }
+});
+document.getElementById('copyFilteredSubBtn')?.addEventListener('click', () => {
+  const base = document.getElementById('urlSubUniversal')?.value;
+  if (!base) { showToast('لینک اشتراک هنوز آماده نیست.'); return; }
+  const u = new URL(base, window.location.origin);
+  const isp = document.getElementById('subFilterIsp')?.value || '';
+  const fmt = document.getElementById('subFilterFormat')?.value || '';
+  const lim = document.getElementById('subFilterLimit')?.value || '';
+  if (isp) u.searchParams.set('isp', isp); else u.searchParams.delete('isp');
+  if (fmt) u.searchParams.set('format', fmt); else u.searchParams.delete('format');
+  if (lim) u.searchParams.set('limit', lim); else u.searchParams.delete('limit');
+  copyTextToClipboard(u.href);
+});
 
 async function loadGateData() {
   try {
@@ -458,6 +523,8 @@ async function loadGateData() {
     if (unifiedInput) unifiedInput.value = unifiedUrl || '';
     const openPage = document.getElementById('openSubscriptionPage');
     if (openPage && unifiedUrl) openPage.href = unifiedUrl;
+    const fullBackup = document.getElementById('fullSystemBackup');
+    if (fullBackup) fullBackup.href = '/' + pathPrefix + '/api/system/backup';
 
     renderNodes(data.nodes, locationStr);
     if (!data.network?.checkedAt) refreshAmyraxNetwork();
@@ -670,8 +737,9 @@ async function amyraxRefresh() {
   if (button) { button.disabled = true; button.classList.add('busy'); }
   try {
     const data = await amyraxRequestJson('/health');
+    panelData = data;
     updateAmyraxOverview(data);
-    renderNodes(data.nodes, data.location);
+    renderNodes(data.nodes, data.location, true);
   } catch (error) {
     if (error.status === 401) { window.location.assign('/' + (location.pathname.split('/').filter(Boolean)[0] || 'amyrax') + '/login'); return; }
     if (error.status === 503) { amyraxSet('overviewUpdated', 'سرور مشغول است؛ چند ثانیه بعد دوباره تلاش کنید.'); return; }

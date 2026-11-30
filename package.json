@@ -1,6 +1,6 @@
 {
   "name": "amyrax-panel",
-  "version": "1.11.11",
+  "version": "1.12.0",
   "description": "Amyrax Panel - multi-protocol proxy and web panel | https://t.me/AmyraxVPN",
   "main": "index.js",
   "scripts": {

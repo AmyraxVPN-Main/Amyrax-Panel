@@ -56,6 +56,58 @@ function createConfigStudio({ LinkGenerator, TransportSupport, Logger }) {
     }
     ob.tag = tag; return ob;
   }
+  function fragmentProfile(input, tag = 'proxy', options = {}) {
+    const main = fromUri(input, tag);
+    const length = options.length || '100-200';
+    const interval = options.interval || '10-20';
+    const packets = options.packets || (main.streamSettings?.security === 'tls' ? 'tlshello' : '1-3');
+    main.streamSettings = main.streamSettings || {};
+    main.streamSettings.sockopt = {
+      ...(main.streamSettings.sockopt || {}),
+      dialerProxy: 'amyrax-fragment',
+      tcpNoDelay: true,
+      tcpKeepAliveIdle: 120
+    };
+    const fragmentOutbound = {
+      tag: 'amyrax-fragment',
+      protocol: 'freedom',
+      settings: {
+        domainStrategy: 'AsIs',
+        fragment: { packets, length, interval }
+      },
+      streamSettings: {
+        sockopt: { tcpNoDelay: true, tcpKeepAliveIdle: 120 }
+      }
+    };
+    return {
+      remarks: tag + ' · Fragment',
+      log: { loglevel: 'warning' },
+      dns: {
+        servers: [
+          'https://1.1.1.1/dns-query',
+          'https://8.8.8.8/dns-query',
+          { address: '1.1.1.1', domains: ['regexp:.*\\.ir$'] }
+        ]
+      },
+      inbounds: [
+        { tag: 'socks-in', port: 10808, listen: '127.0.0.1', protocol: 'socks', sniffing: { enabled: true, destOverride: ['http', 'tls'], routeOnly: true }, settings: { auth: 'noauth', udp: true } },
+        { tag: 'http-in', port: 10809, listen: '127.0.0.1', protocol: 'http', sniffing: { enabled: true, destOverride: ['http', 'tls'], routeOnly: true } }
+      ],
+      outbounds: [
+        main,
+        fragmentOutbound,
+        { tag: 'direct', protocol: 'freedom', settings: { domainStrategy: 'UseIP' } },
+        { tag: 'block', protocol: 'blackhole' }
+      ],
+      routing: {
+        domainStrategy: 'IPIfNonMatch',
+        rules: [
+          { type: 'field', ip: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8'], outboundTag: 'direct' },
+          { type: 'field', domain: ['regexp:.*\\.ir$'], outboundTag: 'direct' }
+        ]
+      }
+    };
+  }
   function outbound(input) {
     if (typeof input !== 'string' || !input.trim() || input.length > 16000) fail('لینک یا Outbound JSON را وارد کنید.');
     input = input.trim();
@@ -119,7 +171,7 @@ function createConfigStudio({ LinkGenerator, TransportSupport, Logger }) {
     }
     build(p, g) {
       this.validate(p);
-      if (['PROXY', 'DIRECT', 'REJECT', 'direct', 'block', 'dns-out', '🛡️ Amyrax Panel', '⚡ Auto Select', '🟢 Direct', '🚫 Block'].includes(p.name)) fail('این نام برای گروه‌های خروجی رزرو شده است؛ نام دیگری انتخاب کنید.');
+      if (['PROXY', 'DIRECT', 'REJECT', 'Fastest', '⚡ Low Jitter', '🛡️ Auto Failover', '⚖️ High Speed Balance', 'direct', 'block', 'dns-out', '🛡️ Amyrax Panel', '⚡ Auto Select', '🛡️ Fast Fallback', '🟢 Direct', '🚫 Block'].includes(p.name)) fail('این نام برای گروه‌های خروجی رزرو شده است؛ نام دیگری انتخاب کنید.');
       const original = TransportSupport.nodes(g).find(n => n.type === p.variant);
       if (!original) fail('این پروتکل یا انتقال روی سرور یا حساب انتخاب‌شده فعال نیست.');
       if (p.path && !['ws', 'httpupgrade'].includes(original.transport) && p.path !== defaultPath) fail('مسیر دلخواه فعلاً برای WS و HTTPUpgrade قابل ساخت است؛ gRPC و XHTTP از مسیر فعال سرور استفاده می‌کنند.');
@@ -135,7 +187,9 @@ function createConfigStudio({ LinkGenerator, TransportSupport, Logger }) {
       if (n.clash) n.clash.name = p.name;
       for (const ob of n.singboxOutbound || []) ob.tag = p.name;
       if (n.singboxOutbound) n.singboxJson = JSON.stringify(n.singboxOutbound, null, 2);
-      n.xrayJson = JSON.stringify(fromUri(n.uri, p.name), null, 2); return n;
+      n.xrayJson = JSON.stringify(fromUri(n.uri, p.name), null, 2);
+      n.xrayFragmentJson = JSON.stringify(fragmentProfile(n.uri, p.name), null, 2);
+      return n;
     }
     nodes(g) {
       if (this.loadError) return [];
@@ -168,6 +222,86 @@ function createConfigStudio({ LinkGenerator, TransportSupport, Logger }) {
     pathAccounts(p) {
       if (p === defaultPath) return undefined;
       return new Set(this.profiles.filter(c => c.enabled && (c.path || defaultPath) === p && /-(WS|HTTPUpgrade)/.test(c.variant)).map(c => c.accountId));
+    }
+    smartPresets() {
+      return [
+        { id: 'all', title: 'همهٔ اپراتورها (ترکیبی هوشمند)', ports: [443, 2053, 2083, 2087, 2096, 8443], fingerprints: ['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random', 'randomized'], paths: ['', '/api/v1/stream', '/ws/live', '/cdn/sync', '/chat/events', '/media/chunk', '/static/push', '/graphql/ws'], prefer: ['VLESS-WS-TLS', 'VLESS-HTTPUpgrade-TLS', 'VLESS-XHTTP-Stream-TLS', 'VLESS-XHTTP-TLS', 'VMess-WS-TLS', 'VMess-HTTPUpgrade-TLS', 'Trojan-WS-TLS', 'Trojan-HTTPUpgrade-TLS'] },
+        { id: 'mci', title: 'همراه اول (MCI · ضد DPI)', ports: [443, 2053, 8443], fingerprints: ['chrome', 'ios', 'safari', 'randomized'], paths: ['', '/api/v1/stream', '/cdn/sync', '/static/push', '/media/chunk'], prefer: ['VLESS-XHTTP-Stream-TLS', 'VLESS-HTTPUpgrade-TLS', 'VLESS-XHTTP-TLS', 'VLESS-WS-TLS', 'Trojan-HTTPUpgrade-TLS'] },
+        { id: 'irancell', title: 'ایرانسل و رایتل (0-RTT پینگ پایین)', ports: [443, 2083, 2096, 8443], fingerprints: ['firefox', 'android', 'chrome', 'edge', 'random'], paths: ['', '/ws/live', '/chat/events', '/graphql/ws', '/api/v1/stream'], prefer: ['VLESS-WS-TLS', 'VLESS-HTTPUpgrade-TLS', 'Trojan-WS-TLS', 'VMess-WS-TLS', 'VLESS-XHTTP-TLS'] },
+        { id: 'fixed', title: 'اینترنت ثابت (مخابرات / شاتل / آسیاتک)', ports: [443, 2053, 2083, 2087, 2096, 8443], fingerprints: ['chrome', 'firefox', 'edge', 'safari', 'randomized'], paths: ['', '/cdn/sync', '/static/push', '/api/v1/stream', '/ws/live'], prefer: ['Trojan-WS-TLS', 'VLESS-XHTTP-Stream-TLS', 'VLESS-WS-TLS', 'VMess-HTTPUpgrade-TLS', 'Trojan-HTTPUpgrade-TLS', 'VLESS-HTTPUpgrade-TLS'] },
+        { id: 'gaming', title: 'گیمینگ و تماس (کمترین پینگ و جیتر)', ports: [443, 8443], fingerprints: ['chrome', 'firefox'], paths: ['', '/ws/live'], prefer: ['VLESS-WS-TLS', 'VLESS-HTTPUpgrade-TLS', 'Trojan-WS-TLS'] }
+      ];
+    }
+    smartGenerate(input, resolvedHost, verifiedIps = []) {
+      this.available();
+      const accountId = typeof input?.accountId === 'string' && input.accountId ? input.accountId : 'shared';
+      const g = this.generator(accountId, resolvedHost, false);
+      const availableOptions = this.options(g);
+      if (!availableOptions.length) fail('هیچ پروتکل فعالی برای ساخت کانفیگ یافت نشد.');
+      const presets = this.smartPresets();
+      const preset = presets.find(x => x.id === input?.isp) || presets[0];
+      const count = Math.min(1000, Math.max(1, Number.isInteger(input?.count) ? input.count : 300));
+      const replaceBatch = input?.replaceBatch !== false;
+      const tlsActive = availableOptions.some(o => o.tls);
+      const activeVariants = preset.prefer.map(v => availableOptions.find(o => o.value === v || o.value === v.replace(/-TLS$/, ''))).filter(Boolean);
+      const chosenVariants = activeVariants.length ? activeVariants : availableOptions;
+      const sniHost = tlsActive ? (g.tlsOpt?.sni || this.config.domain || '') : '';
+      const wsHost = tlsActive ? (g.tlsOpt?.wsHost || sniHost) : '';
+      const ips = (Array.isArray(verifiedIps) && verifiedIps.length ? verifiedIps : [g.host]).filter(Boolean);
+      const ports = tlsActive ? preset.ports : [g.port];
+      const kept = this.profiles.filter(p => p.accountId !== accountId || (!replaceBatch || !/^(?:CF #|⚡ IR-)/.test(p.name)));
+      const existingNames = new Set([
+        ...g.getAllNodes({ compat: 'full' }).filter(n => !n.customId).map(n => n.name),
+        ...kept.filter(p => p.accountId === accountId).map(p => p.name)
+      ]);
+      const tagMap = {
+        'VLESS-WS-TLS': 'VLESS-WS', 'VLESS-HTTPUpgrade-TLS': 'VLESS-HU',
+        'VLESS-XHTTP-Stream-TLS': 'VLESS-XHTTP-S', 'VLESS-XHTTP-TLS': 'VLESS-XHTTP',
+        'VMess-WS-TLS': 'VMess-WS', 'VMess-HTTPUpgrade-TLS': 'VMess-HU',
+        'Trojan-WS-TLS': 'Trojan-WS', 'Trojan-HTTPUpgrade-TLS': 'Trojan-HU'
+      };
+      const ispTag = { all: 'ALL', mci: 'MCI', irancell: 'MTN', fixed: 'ADSL', gaming: 'GAME' }[preset.id] || 'IR';
+      const created = [];
+      for (let i = 0; i < count; i++) {
+        const ip = ips[i % ips.length];
+        const opt = chosenVariants[i % chosenVariants.length];
+        const portNum = ports[Math.floor(i / chosenVariants.length) % ports.length];
+        const fp = opt.tls ? preset.fingerprints[i % preset.fingerprints.length] : '';
+        const supportsPath = ['ws', 'httpupgrade'].includes(opt.transport);
+        const customPath = supportsPath ? preset.paths[Math.floor(i / (chosenVariants.length * 2)) % preset.paths.length] : '';
+        const shortProto = tagMap[opt.value] || opt.value;
+        let idx = i + 1;
+        let name = `⚡ IR-${ispTag} #${String(idx).padStart(3, '0')} · ${shortProto} · ${portNum}`;
+        while (existingNames.has(name)) {
+          idx++;
+          name = `⚡ IR-${ispTag} #${String(idx).padStart(3, '0')} · ${shortProto} · ${portNum}`;
+        }
+        existingNames.add(name);
+        const profile = this.validate({
+          accountId,
+          name: name.slice(0, 80),
+          variant: opt.value,
+          server: ip === g.host ? '' : ip,
+          port: portNum,
+          sni: opt.tls ? sniHost : '',
+          host: opt.tls ? wsHost : '',
+          path: customPath,
+          fingerprint: fp,
+          enabled: true
+        });
+        profile.id = crypto.randomUUID();
+        profile.revision = 1;
+        created.push(profile);
+      }
+      this.persist([...kept, ...created]);
+      return { added: created.length, totalAccountProfiles: kept.filter(p => p.accountId === accountId).length + created.length, preset: preset.id, ipsUsed: ips.length };
+    }
+    bulkClear(accountId = 'shared', onlySmart = false) {
+      this.available();
+      const before = this.profiles.length;
+      const next = this.profiles.filter(p => p.accountId !== accountId || (onlySmart && !/^(?:CF #|⚡ IR-)/.test(p.name)));
+      this.persist(next);
+      return { removed: before - next.length, remaining: next.filter(p => p.accountId === accountId).length };
     }
     egressConfig(ob, listenPort) { return { log: { loglevel: 'warning' }, inbounds: [{ listen: '127.0.0.1', port: listenPort, protocol: 'socks', settings: { auth: 'noauth', udp: true } }], outbounds: [ob] }; }
     async checkEgress(input, name, enabled, binary) {
@@ -203,6 +337,6 @@ function createConfigStudio({ LinkGenerator, TransportSupport, Logger }) {
     }
     stop() { this.stopped = true; clearTimeout(this.egressRetry); this.egressProcess?.kill(); }
   }
-  return { Studio, fromUri, outbound, singboxRoute, fingerprints };
+  return { Studio, fromUri, fragmentProfile, outbound, singboxRoute, fingerprints };
 }
 module.exports = createConfigStudio;

@@ -27,34 +27,36 @@ function createTransportSupport({ Logger }) {
       const name = type, wsHost = g.customWsHost || (tls ? g.tlsOpt.wsHost : host);
       const alpn = [transport === 'grpc' || (transport==='xhttp'&&tls) ? 'h2' : 'http/1.1'];
       const password = protocol === 'shadowsocks' ? (g.state.shadowsocksPassword || g.state.uuid) : g.state.uuid;
-      const ob = {type:protocol,tag:name,server:host,server_port:g.port,connect_timeout:'15s'};
-      const clash = {name,type:protocol === 'shadowsocks'?'ss':protocol,server:host,port:g.port};
+      const ob = {type:protocol,tag:name,server:host,server_port:g.port,connect_timeout:'8s',tcp_fast_open:true};
+      const clash = {name,type:protocol === 'shadowsocks'?'ss':protocol,server:host,port:g.port,tfo:true,udp:true};
       if (['vless','vmess'].includes(protocol)) { ob.uuid=g.state.uuid;clash.uuid=g.state.uuid; }
       else { ob.password=password;clash.password=password; }
       if (protocol === 'vmess') { ob.security='auto';ob.alter_id=0;clash.cipher='auto';clash.alterId=0; }
       if (tls) {
         ob.tls={...g._sbTls(),alpn};g._clashTls(clash,protocol==='trojan'?'sni':'servername');clash.alpn=alpn;
       } else clash.tls=false;
+      const useEarlyData = transport === 'ws' && protocol !== 'shadowsocks' && g.config.wsEarlyData !== false;
+      const uriWsPath = useEarlyData && !String(g.wsPath).includes('?') ? g.wsPath + '?ed=2048' : g.wsPath;
       if (transport === 'grpc') {
-        ob.transport={type:'grpc',service_name:g.grpcService};clash.network='grpc';clash['grpc-opts']={'grpc-service-name':g.grpcService};
+        ob.transport={type:'grpc',service_name:g.grpcService,idle_timeout:'15s',ping_timeout:'15s'};clash.network='grpc';clash['grpc-opts']={'grpc-service-name':g.grpcService};
       } else {
-        ob.transport={type:transport,path:g.wsPath,...(transport==='httpupgrade'?{host:wsHost}:{headers:{Host:wsHost}})};
-        clash.network=transport;clash['ws-opts']={path:g.wsPath,headers:{Host:wsHost}};
+        ob.transport={type:transport,path:g.wsPath,...(transport==='httpupgrade'?{host:wsHost}:{headers:{Host:wsHost},...(useEarlyData?{max_early_data:2048,early_data_header_name:'Sec-WebSocket-Protocol'}:{})})};
+        clash.network=transport;clash['ws-opts']={path:g.wsPath,headers:{Host:wsHost},...(useEarlyData?{'max-early-data':2048,'early-data-header-name':'Sec-WebSocket-Protocol'}:{})};
       }
       let uri;
       if (protocol === 'vmess') {
-        uri='vmess://'+Buffer.from(JSON.stringify({v:'2',ps:name,add:host,port:String(g.port),id:g.state.uuid,aid:'0',scy:'auto',net:transport,type:transport==='grpc'?'gun':'none',host:wsHost,path:transport==='grpc'?g.grpcService:g.wsPath,tls:tls?'tls':'',...(tls?{sni:g.tlsOpt.sni,alpn:alpn.join(','),fp:g.tlsOpt.fp,insecure:g.insecure?'1':'0'}:{})})).toString('base64');
+        uri='vmess://'+Buffer.from(JSON.stringify({v:'2',ps:name,add:host,port:String(g.port),id:g.state.uuid,aid:'0',scy:'auto',net:transport,type:transport==='grpc'?'gun':'none',host:wsHost,path:transport==='grpc'?g.grpcService:(transport==='ws'?uriWsPath:g.wsPath),tls:tls?'tls':'',...(tls?{sni:g.tlsOpt.sni,alpn:alpn.join(','),fp:g.tlsOpt.fp,insecure:g.insecure?'1':'0'}:{})})).toString('base64');
       } else if (protocol === 'shadowsocks') {
         const opts='mode=websocket;host='+wsHost+';path='+g.wsPath+';mux=0';
         uri='ss://'+Buffer.from('aes-256-gcm:'+password).toString('base64url')+'@'+address+':'+g.port+'?plugin='+encodeURIComponent('v2ray-plugin;'+opts)+'#'+encodeURIComponent(name);
-        delete ob.transport;delete ob.tls;ob.method='aes-256-gcm';ob.plugin='v2ray-plugin';ob.plugin_opts=opts;
+        delete ob.transport;delete ob.tls;delete ob.tcp_fast_open;ob.method='aes-256-gcm';ob.plugin='v2ray-plugin';ob.plugin_opts=opts;
         delete clash.network;delete clash['ws-opts'];delete clash.tls;clash.cipher='aes-256-gcm';clash.plugin='v2ray-plugin';
         clash['plugin-opts']={mode:'websocket',tls:false,host:wsHost,path:g.wsPath,mux:false};
       } else {
         const q=new URLSearchParams({...(protocol==='vless'?{encryption:'none'}:{}),security:tls?'tls':'none',type:transport});
         if (tls) {q.set('sni',g.tlsOpt.sni);q.set('alpn',alpn.join(','));if(g.tlsOpt.fp)q.set('fp',g.tlsOpt.fp);if(g.insecure){q.set('insecure','1');q.set('allowInsecure','1');}}
         if (transport==='grpc') {q.set('serviceName',g.grpcService);q.set('mode','gun');}
-        else {q.set('host',wsHost);q.set('path',g.wsPath);if(transport==='xhttp')q.set('mode',mode);}
+        else {q.set('host',wsHost);q.set('path',transport==='ws'?uriWsPath:g.wsPath);if(transport==='xhttp')q.set('mode',mode);}
         uri=protocol+'://'+encodeURIComponent(password)+'@'+address+':'+g.port+'?'+q+'#'+encodeURIComponent(name);
       }
       result.push({name,type,protocol,transport,tls,mode,label:type,compat:true,uri,

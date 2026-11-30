@@ -28,9 +28,13 @@
     field('fingerprint', 'اثر انگشت TLS', 'select', advancedGrid, [['chrome','Chrome'],['firefox','Firefox'],['safari','Safari'],['edge','Edge'],['ios','iOS'],['android','Android'],['randomized','Randomized'],['random','Random'],['360','360'],['qq','QQ'],['','بدون اثر انگشت']]);
     const actions = el('div', 'studio-actions'), preview = el('button', 'studio-button', 'پیش‌نمایش'), save = el('button', 'studio-button primary', 'ذخیره و افزودن به ساب'), cancel = el('button', 'studio-button', 'کانفیگ جدید'); preview.type = cancel.type = 'button'; save.type = 'submit'; cancel.hidden = true; actions.append(preview, save, cancel);
     const output = el('div', 'studio-result'); output.hidden = true; const outputSelect = el('select'), text = el('textarea', 'studio-output'); outputSelect.id='admin-studio-output'; text.readOnly = true; text.setAttribute('aria-label', 'خروجی کانفیگ');
-    for (const [value, caption] of [['uri','لینک اتصال'],['xrayJson','Outbound · Xray'],['singboxJson','Outbound · sing-box']]) { const o = el('option', '', caption); o.value = value; outputSelect.append(o); } outputSelect.setAttribute('aria-label', 'قالب خروجی');
+    for (const [value, caption] of [['uri','لینک اتصال'],['xrayJson','Outbound · Xray'],['xrayFragmentJson','Xray Fragment · ضد فیلتر ایران'],['singboxJson','Outbound · sing-box']]) { const o = el('option', '', caption); o.value = value; outputSelect.append(o); } outputSelect.setAttribute('aria-label', 'قالب خروجی');
     const outputActions = el('div', 'studio-actions'), copy = el('button', 'studio-button', 'کپی خروجی'), download = el('button', 'studio-button', 'دانلود خروجی'), qr = el('button', 'studio-button', 'QR'); copy.type = download.type = qr.type = 'button'; outputActions.append(copy, download, qr); output.append(el('h3', '', 'خروجی آماده'), outputSelect, text, outputActions);
-    form.append(formTitle, grid, advanced, actions); editor.append(form, output); saved.append(el('h3', '', 'کانفیگ‌های شخصی شما'), el('p', '', 'هر مورد فعال با مشخصات همان حساب، کنار کانفیگ‌های خودکار به اشتراک اضافه می‌شود. خاموش‌کردن این مورد، حساب را غیرفعال نمی‌کند.')); const list = el('div', 'studio-list'); saved.append(list); layout.append(editor, saved); root.append(layout);
+    form.append(formTitle, grid, advanced, actions); editor.append(form, output);
+    const savedHead = el('div', 'studio-head-row'), savedCount = el('span', 'studio-count-pill', '۰ مورد'); savedHead.append(el('h3', '', 'کانفیگ‌های شخصی شما'), savedCount);
+    const listToolbar = el('div', 'studio-list-toolbar'), listSearch = el('input'); listSearch.type = 'search'; listSearch.placeholder = 'جست‌وجوی نام، IP یا پروتکل…'; listSearch.autocomplete = 'off'; listToolbar.append(listSearch);
+    let visibleLimit = 24;
+    saved.append(savedHead, el('p', '', 'هر مورد فعال با مشخصات همان حساب، کنار کانفیگ‌های خودکار به اشتراک اضافه می‌شود. خاموش‌کردن این مورد، حساب را غیرفعال نمی‌کند.'), listToolbar); const list = el('div', 'studio-list'); saved.append(list); layout.append(editor, saved); root.append(layout);
     async function request(suffix = '', method = 'GET', body) {
       const options = { method, cache:'no-store', credentials:'same-origin', headers:method === 'GET' ? {} : {'Content-Type':'application/json','X-Amyrax-Req':'1'}, ...(body ? {body:JSON.stringify(body)} : {}) };
       if (window.amyraxRequestJson) return amyraxRequestJson(base + suffix, {...options,timeoutMs:120000});
@@ -47,14 +51,28 @@
     function edit(p = null) { editing = p; form.reset(); fields.accountId.value = data.accountId; for (const key of ['name','variant','server','sni','host','path','fingerprint']) fields[key].value = p?.[key] ?? (key === 'variant' ? data.options[0]?.value || '' : key === 'fingerprint' ? 'chrome' : ''); fields.port.value = p?.port ?? ''; fields.enabled.checked = p?.enabled ?? true; formTitle.textContent = p ? 'ویرایش ' + p.name : 'ساخت کانفیگ شخصی'; save.textContent = p ? 'ذخیرهٔ تغییرات' : 'ذخیره و افزودن به ساب'; cancel.hidden = !p; advanced.open = !!p; output.hidden = true; [fields.accountId, fields.variant, fields.fingerprint].forEach(sync); settings(); }
     function settings() { const option = data?.options.find(o=>o.value===fields.variant.value); fields.path.disabled = !['ws','httpupgrade'].includes(option?.transport); fields.sni.disabled = fields.fingerprint.disabled = !option?.tls; if(fields.path.disabled)fields.path.value=''; sync(fields.fingerprint); }
     function renderList() {
-      list.replaceChildren(); for (const p of data.profiles) {
-        const card = el('article', 'studio-profile'); card.append(el('h4', '', p.name), el('small', '', p.variant + ' · ' + (!p.enabled ? 'غیرفعال در ساب' : !p.node ? 'انتقال در دسترس نیست' : 'فعال در ساب')));
+      list.replaceChildren();
+      const allProfiles = data?.profiles || [];
+      savedCount.textContent = allProfiles.length + ' مورد';
+      const q = listSearch.value.trim().toLowerCase();
+      const filtered = q ? allProfiles.filter(p => (p.name + ' ' + p.variant + ' ' + (p.server || '') + ' ' + (p.port || '')).toLowerCase().includes(q)) : allProfiles;
+      const slice = filtered.slice(0, visibleLimit);
+      for (const p of slice) {
+        const card = el('article', 'studio-profile'); card.append(el('h4', '', p.name), el('small', '', p.variant + (p.server ? ' · ' + p.server + (p.port ? ':' + p.port : '') : '') + ' · ' + (!p.enabled ? 'غیرفعال در ساب' : !p.node ? 'انتقال در دسترس نیست' : 'فعال در ساب')));
         const a = el('div','studio-actions'), button = (caption, handler, cls='') => { const b = el('button','studio-button '+cls,caption); b.type='button'; b.addEventListener('click',handler); a.append(b); return b; };
         button('ویرایش',()=>{edit(p);fields.name.focus();}); const exportButton=button('خروجی / Outbound',()=>showResult(p.node)); exportButton.disabled=!p.node;if(!p.node)exportButton.dataset.unavailable='true';
         button('حذف',async()=>{if(!confirm('کانفیگ «'+p.name+'» از لیست و ساب حذف شود؟ حساب اتصال حفظ می‌شود.'))return;await run(async()=>{await request('/profiles/'+p.id,'DELETE',{revision:p.revision});await load();edit();changed();message('کانفیگ از اشتراک حذف شد.',true);});},'studio-delete');
         card.append(a); list.append(card);
-      } if (!data.profiles.length) list.append(el('div','studio-empty','هنوز کانفیگ شخصی نساخته‌اید. اولین مورد را با فرم کنار صفحه بسازید.'));
+      }
+      if (filtered.length > slice.length) {
+        const more = el('button', 'studio-button', 'نمایش بیشتر (' + (filtered.length - slice.length) + ' مورد باقی‌مانده)');
+        more.type = 'button';
+        more.addEventListener('click', () => { visibleLimit += 48; renderList(); });
+        list.append(more);
+      }
+      if (!filtered.length) list.append(el('div','studio-empty', q ? 'موردی با این جست‌وجو پیدا نشد.' : 'هنوز کانفیگ شخصی نساخته‌اید. اولین مورد را با فرم کنار صفحه یا سازندهٔ هوشمند زیر بسازید.'));
     }
+    listSearch.addEventListener('input', () => { visibleLimit = 24; renderList(); });
     async function load(preserve = false) {
       if (loading) return; loading = true;
       try { data = await request('?accountId=' + encodeURIComponent(fields.accountId.value || 'shared'));
@@ -70,8 +88,86 @@
     form.addEventListener('submit',e=>{e.preventDefault();run(async()=>{await request('/profiles'+(editing?'/'+editing.id:''),editing?'PATCH':'POST',collect());await load();edit();changed();message('کانفیگ ذخیره شد و در اشتراک همان حساب قرار گرفت.',true);});});
     cancel.addEventListener('click',()=>edit());fields.accountId.addEventListener('change',()=>load());fields.variant.addEventListener('change',settings);outputSelect.addEventListener('change',updateOutput);
     copy.addEventListener('click',async()=>{try{if(window.copyTextToClipboard)await copyTextToClipboard(text.value);else{await navigator.clipboard.writeText(text.value);message('خروجی کپی شد.',true);}}catch{message('کپی خودکار ممکن نشد؛ متن خروجی را انتخاب و کپی کنید.');text.select();}});
-    download.addEventListener('click',()=>{const blob=new Blob([text.value],{type:outputSelect.value==='uri'?'text/plain':'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='Amyrax-'+(outputSelect.value==='uri'?'config.txt':outputSelect.value==='xrayJson'?'Xray-outbound.json':'SingBox-outbounds.json');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+    download.addEventListener('click',()=>{const blob=new Blob([text.value],{type:outputSelect.value==='uri'?'text/plain':'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='Amyrax-'+(outputSelect.value==='uri'?'config.txt':outputSelect.value==='xrayFragmentJson'?'Xray-fragment.json':outputSelect.value==='xrayJson'?'Xray-outbound.json':'SingBox-outbounds.json');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
     qr.addEventListener('click',()=>{window.openQr?.(result.uri,result.name);});
+    {
+      const smartCard = el('section', 'studio-card studio-smart');
+      smartCard.append(
+        el('h3', '', '⚡ سازندهٔ هوشمند کانفیگ (ویژه اینترنت ایران · کم‌پینگ و ضد جیتر)'),
+        el('p', '', 'اسکن زندهٔ لبه‌های تمیز کلودفلر، رتبه‌بندی بر اساس پینگ و جیتر، و ساخت انبوه کانفیگ با ترکیب پروتکل‌های 0-RTT WS، HTTPUpgrade و XHTTP متناسب با اپراتور هدف.')
+      );
+      const smGrid = el('div', 'studio-grid');
+      const smIspWrap = el('label', 'studio-field'), smIsp = el('select');
+      for (const [v, t] of [['all','همهٔ اپراتورها (ترکیبی هوشمند)'],['mci','همراه اول (MCI · ضد DPI)'],['irancell','ایرانسل و رایتل (0-RTT پینگ پایین)'],['fixed','اینترنت ثابت (مخابرات / شاتل / آسیاتک)'],['gaming','گیمینگ و تماس (کمترین پینگ و جیتر)']]) {
+        const o = el('option', '', t); o.value = v; smIsp.append(o);
+      }
+      smIspWrap.append(el('span', '', 'پروفایل اپراتور هدف'), smIsp);
+      const smCountWrap = el('label', 'studio-field'), smCount = el('input');
+      smCount.type = 'number'; smCount.min = 10; smCount.max = 1000; smCount.value = '300';
+      smCountWrap.append(el('span', '', 'تعداد کانفیگ هوشمند (۱۰ تا ۱۰۰۰)'), smCount);
+      const smIpsWrap = el('label', 'studio-field full'), smIps = el('input');
+      smIps.type = 'text'; smIps.dir = 'ltr'; smIps.placeholder = 'اختیاری: IPهای تمیز دلخواه با کاما جدا کنید (در صورت خالی بودن، ۴۸ لبهٔ کلودفلر خودکار اسکن می‌شوند)';
+      smIpsWrap.append(el('span', '', 'IPهای سفارشی لبهٔ CDN (اختیاری)'), smIps);
+      smGrid.append(smIspWrap, smCountWrap, smIpsWrap);
+      const smActions = el('div', 'studio-actions');
+      const scanBtn = el('button', 'studio-button', '🔍 اسکن IPهای تمیز و جیتر'), genBtn = el('button', 'studio-button primary', '⚡ ساخت هوشمند و افزودن به ساب'), clearSmartBtn = el('button', 'studio-button studio-delete', 'پاک‌سازی کانفیگ‌های خودکار هوشمند');
+      scanBtn.type = genBtn.type = clearSmartBtn.type = 'button';
+      smActions.append(scanBtn, genBtn, clearSmartBtn);
+      const scanBox = el('div'); scanBox.hidden = true;
+      smartCard.append(smGrid, smActions, scanBox);
+      layout.prepend(smartCard);
+      let lastScannedIps = [];
+      const parseExtraIps = () => smIps.value.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+      scanBtn.addEventListener('click', () => run(async () => {
+        const report = await request('/smart-scan', 'POST', { candidates: parseExtraIps() });
+        scanBox.replaceChildren(); scanBox.hidden = false;
+        if (!report.items?.length) {
+          scanBox.append(el('p', '', report.note || 'هیچ IP لبه‌ای پاسخ معتبر نداد.'));
+          return;
+        }
+        lastScannedIps = report.items.map(x => x.ip);
+        const wrap = el('div', 'studio-scan-table-wrap'), table = el('table', 'studio-scan-table');
+        const thead = el('thead'), hr = el('tr');
+        for (const h of ['رتبه', 'IP تمیز', 'پینگ سرور', 'جیتر', 'امتیاز کیفیت', 'ساب‌نت']) hr.append(el('th', '', h));
+        thead.append(hr); table.append(thead);
+        const tbody = el('tbody');
+        for (const [idx, item] of report.items.slice(0, 12).entries()) {
+          const tr = el('tr');
+          const ipCell = el('td', '', item.ip); ipCell.dir = 'ltr';
+          const pingCell = el('td', '', item.avgMs + ' ms'); pingCell.dir = 'ltr';
+          const jitCell = el('td', '', item.jitterMs + ' ms'); jitCell.dir = 'ltr';
+          const scoreCell = el('td', '', String(item.score)); scoreCell.dir = 'ltr';
+          const subCell = el('td', '', item.subnet); subCell.dir = 'ltr';
+          tr.append(el('td', '', '#' + (idx + 1)), ipCell, pingCell, jitCell, scoreCell, subCell);
+          tbody.append(tr);
+        }
+        table.append(tbody); wrap.append(table);
+        scanBox.append(el('p', '', report.working + ' لبهٔ سالم از ' + report.scanned + ' کاندید تأیید شد. ' + (report.note || '')), wrap);
+        message(report.working + ' آی‌پی تمیز با موفقیت اسکن و رتبه‌بندی شد.', true);
+      }));
+      genBtn.addEventListener('click', () => run(async () => {
+        const count = Math.min(1000, Math.max(1, Number(smCount.value) || 300));
+        const res = await request('/smart-generate', 'POST', {
+          accountId: fields.accountId.value || 'shared',
+          isp: smIsp.value,
+          count,
+          ips: lastScannedIps.length ? (smIsp.value === 'gaming' ? lastScannedIps.slice(0, 10) : lastScannedIps) : undefined,
+          candidates: parseExtraIps(),
+          replaceBatch: true
+        });
+        await load(true); changed();
+        message(res.added + ' کانفیگ هوشمند (' + res.ipsUsed + ' آی‌پی تمیز) ساخته و به اشتراک اضافه شد.', true);
+      }));
+      clearSmartBtn.addEventListener('click', () => {
+        if (!confirm('همهٔ کانفیگ‌های ساخته‌شدهٔ خودکار هوشمند این حساب حذف شوند؟ کانفیگ‌های دستی شما حفظ می‌شوند.')) return;
+        run(async () => {
+          const res = await request('/bulk-clear', 'POST', { accountId: fields.accountId.value || 'shared', onlySmart: true });
+          await load(true); changed();
+          message(res.removed + ' کانفیگ هوشمند پاک‌سازی شد.', true);
+        });
+      });
+      enhance(smIsp);
+    }
     let egress, egressName, egressInput, egressEnabled, egressState, apply;
     {
       egress=el('section','studio-card studio-egress');egress.append(el('h3','','اتصال خروجی پنل'),el('p','','برای عبور ترافیک VPN این پنل از سرور دیگر، لینک اتصال یا یک Outbound استاندارد Xray وارد کنید. بررسی، ساختار تنظیمات را تأیید می‌کند. اعمال تغییر، پنل را یک‌بار راه‌اندازی مجدد می‌کند و اتصال‌های فعلی لحظه‌ای قطع می‌شوند.'));

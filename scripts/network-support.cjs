@@ -207,6 +207,102 @@ function createNetworkSupport({ axios, Logger }) {
       try { return await promise; } finally { if (this.pending?.promise === promise) this.pending = null; }
     }
   }
-  return {host,publicIp,publicHost,botDomain,edgeDomain,configuredOrigin,origin,linkEndpoint,discoverIp,Diagnostics,addresses,probe};
+  const DEFAULT_CLEAN_CANDIDATES = [
+    '104.18.7.231', '104.18.6.231', '104.18.2.161', '104.18.3.161',
+    '104.18.26.120', '104.18.27.120', '104.18.32.7', '104.18.33.7',
+    '104.19.192.10', '104.19.193.10', '104.19.240.25', '104.19.241.25',
+    '104.21.10.15', '104.21.32.39', '104.21.48.84', '104.21.64.12',
+    '104.22.10.50', '104.22.11.50', '104.24.10.10', '104.24.11.10',
+    '104.25.10.10', '104.26.10.228', '104.26.11.228', '104.27.130.10',
+    '172.64.32.10', '172.64.144.10', '172.64.155.10', '172.64.200.15',
+    '172.67.70.1', '172.67.130.15', '172.67.160.20', '172.67.190.25', '172.67.210.30',
+    '188.114.96.3', '188.114.97.3', '188.114.98.3', '188.114.99.3',
+    '188.114.96.7', '188.114.97.7', '162.159.135.42', '162.159.136.42',
+    '162.159.137.42', '162.159.138.42', '108.162.198.10', '141.101.90.10'
+  ];
+  function probeEdgeOnce(ip, targetHost, portNumber = 443, timeoutMs = 2800) {
+    return new Promise(resolve => {
+      const started = Date.now();
+      const req = https.request({
+        host: ip,
+        port: portNumber,
+        path: '/healthz',
+        method: 'GET',
+        servername: targetHost,
+        rejectUnauthorized: true,
+        agent: false,
+        headers: { Host: targetHost, Accept: 'application/json', 'Cache-Control': 'no-store' },
+        timeout: timeoutMs
+      }, res => {
+        let body = '';
+        res.on('data', chunk => { if (body.length < 512) body += chunk; });
+        res.on('end', () => {
+          const rtt = Date.now() - started;
+          const ok = res.statusCode === 200 && body.includes('"ok":true');
+          resolve(ok ? rtt : null);
+        });
+      });
+      req.on('timeout', () => { req.destroy(); resolve(null); });
+      req.on('error', () => resolve(null));
+      req.end();
+    });
+  }
+  async function scanCleanEdges(targetHost, options = {}) {
+    const cleanHost = host(targetHost);
+    if (!cleanHost || net.isIP(cleanHost)) {
+      return { ok: false, targetHost: cleanHost, items: [], scanned: 0, note: 'اسکن IP لبهٔ CDN نیازمند دامنهٔ HTTPS معتبر روی پنل است.' };
+    }
+    const extra = Array.isArray(options.candidates) ? options.candidates : [];
+    const pool = [];
+    const seen = new Set();
+    for (const raw of [...extra, ...DEFAULT_CLEAN_CANDIDATES]) {
+      const candidate = host(raw);
+      if (candidate && net.isIP(candidate) && publicIp(candidate) && !seen.has(candidate)) {
+        seen.add(candidate);
+        pool.push(candidate);
+        if (pool.length >= 64) break;
+      }
+    }
+    const portNumber = Number.isInteger(options.port) && options.port > 0 && options.port <= 65535 ? options.port : 443;
+    const samplesCount = options.samples === 1 ? 1 : 2;
+    const concurrency = 12;
+    const items = [];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < pool.length) {
+        const ip = pool[cursor++];
+        const r1 = await probeEdgeOnce(ip, cleanHost, portNumber, 2800);
+        if (r1 === null) continue;
+        const samples = [r1];
+        for (let s = 1; s < samplesCount; s++) {
+          const rs = await probeEdgeOnce(ip, cleanHost, portNumber, 2500);
+          if (rs !== null) samples.push(rs);
+        }
+        const minMs = Math.min(...samples);
+        const avgMs = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+        let jitterMs = 0;
+        if (samples.length > 1) {
+          let diffs = 0;
+          for (let i = 1; i < samples.length; i++) diffs += Math.abs(samples[i] - samples[i - 1]);
+          jitterMs = Math.round(diffs / (samples.length - 1));
+        }
+        const score = Math.round(avgMs + jitterMs * 2.5);
+        const subnet = ip.split('.').slice(0, 2).join('.') + '.x.x';
+        items.push({ ip, port: portNumber, minMs, avgMs, jitterMs, score, subnet });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, pool.length) }, () => worker()));
+    items.sort((a, b) => a.score - b.score || a.minMs - b.minMs);
+    return {
+      ok: true,
+      targetHost: cleanHost,
+      scanned: pool.length,
+      working: items.length,
+      checkedAt: new Date().toISOString(),
+      items,
+      note: 'پینگ و جیتر ثبت‌شده بین سرور و لبه‌های کلودفلر است؛ در کلاینت‌های Clash و sing-box کم‌پینگ‌ترین IP از سمت اینترنت ایران خودکار انتخاب می‌شود.'
+    };
+  }
+  return {host,publicIp,publicHost,botDomain,edgeDomain,configuredOrigin,origin,linkEndpoint,discoverIp,Diagnostics,addresses,probe,scanCleanEdges,DEFAULT_CLEAN_CANDIDATES};
 }
 module.exports = createNetworkSupport;

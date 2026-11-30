@@ -120,10 +120,27 @@ function createTunnelGateway({ AmyraxTraffic }) {
       let pathname;
       try { pathname = decodeURIComponent(String(req.url || '').split('?')[0]); } catch { pathname = ''; }
       const accounts = this.config.configStudio?.pathAccounts(pathname);
-      if ((pathname !== tunnelPath && !accounts?.size) || req.headers['sec-websocket-protocol']) {
+      let earlyData = Buffer.alloc(0);
+      const rawProto = req.headers['sec-websocket-protocol'];
+      if (rawProto !== undefined) {
+        const token = String(rawProto).trim();
+        if (!/^[A-Za-z0-9+/=_-]{16,5600}$/.test(token)) {
+          socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); return;
+        }
+        try {
+          const normalized = token.replace(/-/g, '+').replace(/_/g, '/');
+          const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+          earlyData = Buffer.from(padded, 'base64');
+        } catch { earlyData = Buffer.alloc(0); }
+        if (!earlyData.length || earlyData.length > 4096) {
+          socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); return;
+        }
+        delete req.headers['sec-websocket-protocol'];
+      }
+      if (pathname !== tunnelPath && !accounts?.size) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); return;
       }
-      socket.setTimeout(0); socket.setNoDelay(true); socket.setKeepAlive(true, 10000);
+      socket.setTimeout(0); socket.setNoDelay(true); socket.setKeepAlive(true, 15000);
       if (!req.headers['sec-websocket-key']) {
         if (req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket') { socket.destroy(); return; }
         socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\n\r\n');
@@ -131,11 +148,11 @@ function createTunnelGateway({ AmyraxTraffic }) {
         return;
       }
       this.wss.handleUpgrade(req, socket, head, ws => {
-        const stream = createWebSocketStream(ws);
+        const stream = createWebSocketStream(ws, { highWaterMark: 65536 });
         this.watchHeartbeat(ws);
         stream.on('error', () => stream.destroy());
         ws.on('message', (_, binary) => { if (!binary) stream.destroy(); });
-        this.accept(stream, 'WS', Boolean(req.socket.encrypted), Buffer.alloc(0), accounts);
+        this.accept(stream, 'WS', Boolean(req.socket.encrypted), earlyData, accounts);
       });
     }
     watchHeartbeat(ws) {
@@ -145,11 +162,11 @@ function createTunnelGateway({ AmyraxTraffic }) {
       const timer = setInterval(() => {
         if (ws.readyState !== 1) return;
         const now = performance.now();
-        if (now - lastTick > 45000) missed = 0;
+        if (now - lastTick > 40000) missed = 0;
         lastTick = now;
         if (missed >= 2) { ws.terminate(); return; }
         missed++; ws.ping();
-      },30000);
+      },25000);
       timer.unref();
       ws.once('close',() => { clearInterval(timer); ws.removeListener('pong',active); ws.removeListener('message',active); });
     }
@@ -157,7 +174,7 @@ function createTunnelGateway({ AmyraxTraffic }) {
       const manager = this.config.userManager, transforms = [];
       const label = {vless:'VLESS',vmess:'VMess',trojan:'Trojan',shadowsocks:'Shadowsocks'}[target.protocol] + '-' + transport + (tls ? '-TLS' : '');
       let done = () => {};
-      const backend = net.connect(target.port, '127.0.0.1');
+      const backend = net.connect({ port: target.port, host: '127.0.0.1', noDelay: true });
       let closed = false;
       const connection = { generation: target.generation, close() {
         if (closed) return; closed = true;
@@ -168,7 +185,7 @@ function createTunnelGateway({ AmyraxTraffic }) {
         if (!manager.connections.has(target.id)) manager.connections.set(target.id, new Set());
         manager.connections.get(target.id).add(connection);
       }
-      const meter = direction => new Transform({ transform(chunk, _, callback) {
+      const meter = direction => new Transform({ highWaterMark: 65536, transform(chunk, _, callback) {
         const user = target.shared ? null : manager.users.find(u => u.id === target.id);
         const allowed = target.shared ? chunk.length
           : user?.uuid === target.uuid && user.protocols.includes(target.protocol) ? manager.charge(target.id, direction, chunk.length) : 0;
